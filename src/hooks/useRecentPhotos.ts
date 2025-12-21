@@ -17,33 +17,20 @@ type HookState = {
 const buildSignature = (items: Photo[]): string =>
   items.map(item => item.id).join('|');
 
-export function useRecentPhotos(): HookState {
+// Combine everything into a single clean hook
+export function useRecentPhotos(): HookState & { loadMore: () => void; loadingMore: boolean } {
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [signature, setSignature] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isOffline, setIsOffline] = useState(false);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(true);
 
   useEffect(() => {
-    let active = true;
-
-    const bootstrap = async () => {
-      const cached = await loadCachedPhotos();
-      if (!active) {
-        return;
-      }
-
-      if (cached) {
-        setPhotos(cached.photos);
-        setSignature(cached.signature);
-        setLastUpdated(cached.savedAt);
-      }
-
-      await refresh();
-    };
-
     const unsubscribe = NetInfo.addEventListener(state => {
       const connected =
         state.isInternetReachable === false
@@ -52,49 +39,73 @@ export function useRecentPhotos(): HookState {
       setIsOffline(!connected);
     });
 
-    void bootstrap();
-
-    return () => {
-      active = false;
-      unsubscribe();
+    const bootstrap = async () => {
+      const cached = await loadCachedPhotos();
+      if (cached) {
+        setPhotos(cached.photos);
+        setSignature(cached.signature);
+        setLastUpdated(cached.savedAt);
+        setLoading(false);
+      }
+      refresh();
     };
+
+    bootstrap();
+
+    return unsubscribe;
   }, []);
 
   const refresh = useCallback(async () => {
+    if (isOffline) return;
     setRefreshing(true);
     setError(null);
-
     try {
-      const fresh = await fetchRecentPhotos();
+      const fresh = await fetchRecentPhotos(1);
       const newSignature = buildSignature(fresh);
 
-      if (newSignature !== signature) {
-        setPhotos(fresh);
-        setSignature(newSignature);
-        setLastUpdated(Date.now());
-        await saveCachedPhotos(fresh, newSignature);
-      } else if (lastUpdated) {
-        setLastUpdated(Date.now());
-      }
+      setPhotos(fresh);
+      setSignature(newSignature);
+      setLastUpdated(Date.now());
+      setPage(1);
+      setHasMore(true);
+      await saveCachedPhotos(fresh, newSignature);
     } catch (err) {
       setError('Unable to fetch latest photos');
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [lastUpdated, signature]);
+  }, [isOffline]);
 
-  return useMemo(
-    () => ({
-      photos,
-      loading,
-      refreshing,
-      error,
-      lastUpdated,
-      isOffline,
-      refresh,
-    }),
-    [photos, loading, refreshing, error, lastUpdated, isOffline, refresh],
-  );
+  const loadMore = useCallback(async () => {
+    if (loading || loadingMore || refreshing || !hasMore || isOffline) return;
+
+    setLoadingMore(true);
+    try {
+      const nextPage = page + 1;
+      const morePhotos = await fetchRecentPhotos(nextPage);
+      if (morePhotos.length > 0) {
+        setPhotos(prev => [...prev, ...morePhotos]);
+        setPage(nextPage);
+      } else {
+        setHasMore(false);
+      }
+    } catch (e) {
+      // quiet fail
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loading, loadingMore, refreshing, hasMore, isOffline, page]);
+
+  return {
+    photos,
+    loading,
+    loadingMore,
+    refreshing,
+    error,
+    lastUpdated,
+    isOffline,
+    refresh,
+    loadMore,
+  };
 }
-

@@ -8,10 +8,12 @@ import {
   Text,
   View,
   useColorScheme,
+  Pressable,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRecentPhotos } from '../hooks/useRecentPhotos';
 import { Photo } from '../types';
+import Icon from 'react-native-vector-icons/Ionicons';
 
 function formatTimestamp(timestamp: number | null): string {
   if (!timestamp) {
@@ -20,87 +22,100 @@ function formatTimestamp(timestamp: number | null): string {
   return new Date(timestamp).toLocaleString();
 }
 
+import { useNavigation } from '@react-navigation/native';
+import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { RootStackParamList } from '../navigation/AppNavigator';
+
+// ... (existing imports)
+
+type HomeScreenNavigationProp = NativeStackNavigationProp<
+  RootStackParamList,
+  'Home'
+>;
+
 export default function HomeScreen(): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const colorScheme = useColorScheme();
+  const navigation = useNavigation<HomeScreenNavigationProp>();
+
   const {
     photos,
     loading,
+    loadingMore,
     refreshing,
     error,
     lastUpdated,
     isOffline,
     refresh,
+    loadMore,
   } = useRecentPhotos();
 
-  const palette = useMemo(
-    () => ({
-      background: colorScheme === 'dark' ? '#0a0f1c' : '#eef2ff',
-      card: colorScheme === 'dark' ? '#0f172a' : '#ffffff',
-      cardBorder: colorScheme === 'dark' ? '#152544' : '#d9e0f3',
-      text: colorScheme === 'dark' ? '#e2e8f0' : '#0f172a',
-      subtext: colorScheme === 'dark' ? '#94a3b8' : '#475569',
-      badgeOffline: '#f59e0b',
+  // Palettes
+  const palette = useMemo(() => {
+    const isDark = colorScheme === 'dark';
+    return {
+      background: isDark ? '#0f172a' : '#f8fafc',
+      text: isDark ? '#f1f5f9' : '#0f172a',
+      subtext: isDark ? '#94a3b8' : '#64748b',
+      cardBorder: isDark ? '#334155' : '#e2e8f0',
+      badgeBg: isDark ? '#1e293b' : '#ffffff',
       badgeOnline: '#22c55e',
-      badgeBg: colorScheme === 'dark' ? '#0f172a' : '#e0f2fe',
-      shadow: colorScheme === 'dark' ? '#00000088' : '#0f172a26',
-    }),
-    [colorScheme],
-  );
+      badgeOffline: '#ef4444',
+    };
+  }, [colorScheme]);
 
   const renderItem = useCallback(
-    ({ item }: { item: Photo }) => {
-      return (
-        <View
-          style={[
-            styles.card,
-            {
-              backgroundColor: palette.card,
-              borderColor: palette.cardBorder,
-              shadowColor: palette.shadow,
-            },
-          ]}
-        >
-          <Image source={{ uri: item.url }} style={styles.image} />
-          <View style={styles.overlay}>
-            <Text
-              numberOfLines={1}
-              style={[styles.caption, { color: '#f8fafc' }]}
-            >
-              {item.title || 'Untitled'}
-            </Text>
-          </View>
+    ({ item }: { item: Photo }) => (
+      <View style={[styles.card, { borderColor: palette.cardBorder }]}>
+        <Image
+          source={{ uri: item.url }}
+          style={styles.image}
+          resizeMode="cover"
+        />
+        <View style={styles.overlay}>
+          <Text style={[styles.caption, { color: '#fff' }]} numberOfLines={1}>
+            {item.title}
+          </Text>
         </View>
-      );
-    },
-    [palette.card, palette.cardBorder, palette.text],
+      </View>
+    ),
+    [palette],
   );
 
   const keyExtractor = useCallback((item: Photo) => item.id, []);
 
-  const renderEmpty = () => (
-    <View style={styles.emptyState}>
-      {loading ? (
-        <>
-          <ActivityIndicator size="large" color="#0f766e" />
-          <Text style={[styles.emptyText, { color: palette.subtext }]}>
-            Loading photos…
-          </Text>
-        </>
-      ) : (
-        <Text style={[styles.emptyText, { color: palette.subtext }]}>
-          {error || 'No photos to show yet.'}
+  const renderFooter = useCallback(() => {
+    if (!loadingMore) return null;
+    return (
+      <View style={{ paddingVertical: 20 }}>
+        <ActivityIndicator size="small" />
+      </View>
+    );
+  }, [loadingMore]);
+
+  const renderEmpty = useCallback(() => {
+    if (loading) {
+      return (
+        <View style={styles.emptyState}>
+          <ActivityIndicator size="large" />
+        </View>
+      );
+    }
+    return (
+      <View style={styles.emptyState}>
+        <Text style={[styles.emptyText, { color: palette.text }]}>
+          No photos found.
         </Text>
-      )}
-    </View>
-  );
+      </View>
+    );
+  }, [loading, palette]);
 
   return (
     <View
       style={[
         styles.container,
         {
-          paddingTop: Math.max(insets.top - 12, 12),
+          paddingTop: insets.top + 30,
           paddingBottom: insets.bottom + 12,
           backgroundColor: palette.background,
         },
@@ -111,20 +126,36 @@ export default function HomeScreen(): React.JSX.Element {
           <Text style={[styles.title, { color: palette.text }]}>
             Recent on Flickr
           </Text>
-          <View
-            style={[
-              styles.badgePill,
-              { backgroundColor: palette.badgeBg, borderColor: palette.cardBorder },
-            ]}
-          >
-            <Text
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <View
               style={[
-                styles.badge,
-                { color: isOffline ? palette.badgeOffline : palette.badgeOnline },
+                styles.badgePill,
+                {
+                  backgroundColor: palette.badgeBg,
+                  borderColor: palette.cardBorder,
+                  marginRight: 12,
+                },
               ]}
             >
-              {isOffline ? 'Offline · cached' : 'Online · live'}
-            </Text>
+              <Text
+                style={[
+                  styles.badge,
+                  {
+                    color: isOffline
+                      ? palette.badgeOffline
+                      : palette.badgeOnline,
+                  },
+                ]}
+              >
+                {isOffline ? 'Offline' : 'Online'}
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => navigation.navigate('Search')}
+              style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+            >
+              <Icon name="search" size={24} color={palette.text} />
+            </Pressable>
           </View>
         </View>
         <Text style={[styles.subtitle, { color: palette.subtext }]}>
@@ -143,6 +174,9 @@ export default function HomeScreen(): React.JSX.Element {
         }
         renderItem={renderItem}
         ListEmptyComponent={renderEmpty}
+        onEndReached={loadMore}
+        onEndReachedThreshold={0.5}
+        ListFooterComponent={renderFooter}
       />
     </View>
   );
